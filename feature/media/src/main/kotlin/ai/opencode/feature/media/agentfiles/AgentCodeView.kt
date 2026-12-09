@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
@@ -145,13 +146,15 @@ fun AgentCodeView(document: AgentTextDocument, wrapsLines: Boolean, modifier: Mo
                             .padding(horizontal = TranscriptMetrics.standard, vertical = if (numbered) 1.dp else 0.dp),
                     ) {
                         if (numbered) {
-                            Text(
-                                text = (index + 1).toString(),
-                                style = style.copy(color = colors.tertiaryText, textAlign = TextAlign.End),
-                                modifier = Modifier.width(gutterWidth).alignByBaseline().clearAndSetSemantics {},
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                            DisableSelection {
+                                Text(
+                                    text = (index + 1).toString(),
+                                    style = style.copy(color = colors.tertiaryText, textAlign = TextAlign.End),
+                                    modifier = Modifier.width(gutterWidth).alignByBaseline().clearAndSetSemantics {},
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                             Spacer(Modifier.width(gutterSpacing))
                         }
                         Text(
