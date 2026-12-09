@@ -14,6 +14,8 @@ import ai.opencode.core.ui.OpenCodeTextField
 import ai.opencode.core.ui.OpenCodeTextStyles
 import ai.opencode.core.ui.OpenCodeTheme
 import ai.opencode.core.ui.SFSymbol
+import ai.opencode.core.ui.excludedFromDrawerPan
+import ai.opencode.core.ui.openCodeHairline
 import ai.opencode.core.ui.openCodeTapTarget
 import androidx.compose.ui.draw.clipToBounds
 import ai.opencode.feature.media.MediaView
@@ -23,10 +25,15 @@ import ai.opencode.server.model.AgentFileReference
 import ai.opencode.server.model.ProjectFilePaths
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -55,14 +62,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
@@ -175,9 +188,19 @@ fun SessionProjectFilesLayout(
     content: @Composable () -> Unit,
 ) {
     val filesOpen by store.observe { it.projectFiles != null }
+    var fileFraction by rememberSaveable { mutableStateOf<Float?>(null) }
+    val density = LocalDensity.current
+    val filesLabel = stringResource(R.string.session_project_files_title)
     BoxWithConstraints(modifier.fillMaxSize()) {
         val showFiles = filesOpen && projectFilesUseSidePane(maxWidth)
-        val fileWidth = (maxWidth * 0.42f).coerceIn(240.dp, 360.dp)
+        val windowWidth = maxWidth
+        val minFileWidth = 240.dp
+        val maxFileWidth = (windowWidth - 321.dp).coerceAtLeast(minFileWidth)
+        val defaultWidth = (windowWidth * 0.42f).coerceIn(minFileWidth, 360.dp)
+        fun currentWidth() = (fileFraction?.let { windowWidth * it } ?: defaultWidth).coerceIn(minFileWidth, maxFileWidth)
+        fun resize(width: Dp) { fileFraction = width.coerceIn(minFileWidth, maxFileWidth) / windowWidth }
+        val fileWidth = currentWidth()
+        val drag = rememberDraggableState { delta -> resize(currentWidth() - with(density) { delta.toDp() }) }
         BackHandler(enabled = showFiles) {
             store.send(SessionFeature.Action.ProjectFiles(PresentationAction.Dismiss))
         }
@@ -188,6 +211,25 @@ fun SessionProjectFilesLayout(
                 MediaView(Modifier.width(fileWidth).fillMaxHeight().clipToBounds().testTag("session-project-files-pane")) {
                     ProjectFilesPage(store)
                 }
+            }
+        }
+        if (showFiles) {
+            Box(
+                Modifier.align(Alignment.CenterStart).offset(x = windowWidth - fileWidth - 24.5.dp)
+                    .size(48.dp, 64.dp).background(OpenCodeTheme.colors.canvas, OpenCodeShape.control)
+                    .openCodeHairline(OpenCodeShape.control)
+                    .excludedFromDrawerPan()
+                    .draggable(drag, Orientation.Horizontal)
+                    .semantics {
+                        contentDescription = filesLabel
+                        progressBarRangeInfo = ProgressBarRangeInfo(fileWidth.value, minFileWidth.value..maxFileWidth.value)
+                        setProgress { value ->
+                            if (!value.isFinite()) false else { resize(value.dp); true }
+                        }
+                    }.testTag("session-files-resizer"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(4.dp, 24.dp).background(OpenCodeTheme.colors.secondaryText, OpenCodeShape.control))
             }
         }
     }

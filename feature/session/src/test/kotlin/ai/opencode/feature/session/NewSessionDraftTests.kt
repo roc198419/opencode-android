@@ -989,21 +989,29 @@ class ProjectFilesViewTests {
         val state = SessionFeature.State.session(SessionTestSupport.testServer, SessionTestSupport.testSession(directory = "/project")).copy(projectFiles = files)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val store = Store(state, Reducer<SessionFeature.State, SessionFeature.Action> { current, _ -> Reduced(current) }, scope = scope)
+        val panExclusions = HashMap<Any, androidx.compose.ui.layout.LayoutCoordinates>()
+        val panExclusion = object : ai.opencode.core.ui.DrawerPanExclusion {
+            override fun updateExclusion(id: Any, coordinates: androidx.compose.ui.layout.LayoutCoordinates?) {
+                if (coordinates == null) panExclusions.remove(id) else panExclusions[id] = coordinates
+            }
+        }
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val view = ComposeView(controller.get())
         controller.get().setContentView(view)
         try {
             view.setContent {
                 OpenCodeAppTheme {
-                    SessionProjectFilesLayout(store) {
-                        androidx.compose.material3.Surface(androidx.compose.ui.Modifier.fillMaxSize()) {
-                            androidx.compose.material3.Text("Chat")
+                    androidx.compose.runtime.CompositionLocalProvider(ai.opencode.core.ui.LocalDrawerPanExclusion provides panExclusion) {
+                        SessionProjectFilesLayout(store) {
+                            androidx.compose.material3.Surface(androidx.compose.ui.Modifier.fillMaxSize()) {
+                                androidx.compose.material3.Text("Chat")
+                            }
                         }
                     }
                 }
             }
             fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
-            for ((width, fileWidth) in listOf(599 to 0f, 600 to 252f, 700 to 294f, 840 to 352.8f, 1000 to 360f, 599 to 0f)) {
+            fun layout(width: Int) {
                 repeat(4) {
                     androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
                     org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
@@ -1011,6 +1019,11 @@ class ProjectFilesViewTests {
                     view.layout(0, 0, width * 3, 2400)
                     findRoot(view)?.measureAndLayoutForTest()
                 }
+            }
+            fun allNodes() = nodes(requireNotNull(findRoot(view)).semanticsOwner.unmergedRootSemanticsNode)
+            fun filePaneWidth() = allNodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "project-files" }.boundsInRoot.width
+            for ((width, fileWidth) in listOf(599 to 0f, 600 to 252f, 700 to 294f, 840 to 352.8f, 1000 to 360f, 599 to 0f)) {
+                layout(width)
                 val semantics = requireNotNull(findRoot(view)).semanticsOwner.unmergedRootSemanticsNode
                 val all = nodes(semantics)
                 val chat = all.first { it.config.getOrNull(SemanticsProperties.TestTag) == "session-chat-pane" }
@@ -1033,6 +1046,38 @@ class ProjectFilesViewTests {
                     bitmap.recycle()
                 }
             }
+            layout(700)
+            val handle = allNodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "session-files-resizer" }
+            assertTrue(handle.touchBoundsInRoot.width >= 144f && handle.touchBoundsInRoot.height >= 144f)
+            assertTrue("The handle excludes the drawer pan", panExclusions.values.any { it.size.width == 144 && it.size.height == 192 })
+            val beforeDrag = filePaneWidth()
+            val center = handle.boundsInRoot.center
+            val startTime = android.os.SystemClock.uptimeMillis()
+            fun touch(action: Int, x: Float, elapsed: Long) {
+                val event = android.view.MotionEvent.obtain(startTime, startTime + elapsed, action, x, center.y, 0)
+                view.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            touch(android.view.MotionEvent.ACTION_DOWN, center.x, 0)
+            touch(android.view.MotionEvent.ACTION_MOVE, center.x - 80, 20)
+            touch(android.view.MotionEvent.ACTION_MOVE, center.x - 200, 40)
+            touch(android.view.MotionEvent.ACTION_UP, center.x - 200, 60)
+            layout(700)
+            assertTrue("Dragging left widens files", filePaneWidth() > beforeDrag)
+            fun adjust(value: Float) {
+                val control = allNodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "session-files-resizer" }
+                assertTrue(requireNotNull(control.config.getOrNull(SemanticsActions.SetProgress)?.action).invoke(value))
+                layout(700)
+            }
+            adjust(0f)
+            assertEquals(240f * 3, filePaneWidth(), 1f)
+            adjust(10_000f)
+            assertEquals(379f * 3, filePaneWidth(), 1f)
+            layout(599)
+            assertFalse(allNodes().any { it.config.getOrNull(SemanticsProperties.TestTag) == "session-files-resizer" })
+            assertTrue("Folding clears pane gesture exclusions", panExclusions.isEmpty())
+            layout(700)
+            assertEquals("The preferred ratio survives folding", 379f * 3, filePaneWidth(), 1f)
         } finally {
             view.disposeComposition()
             scope.coroutineContext[Job]?.cancel()
