@@ -52,6 +52,7 @@ import org.junit.Rule
 import org.junit.Test
 import ai.opencode.core.testing.TestIsolationRule
 import java.time.Instant
+import androidx.compose.ui.unit.dp
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -61,6 +62,16 @@ import kotlin.time.Duration.Companion.seconds
  */
 class HomeFeatureTestsNavigation {
     @get:Rule val isolation = TestIsolationRule()
+
+    @Test fun projectFilesTakePriorityOverTheSessionSidebarOnFoldableWindows() {
+        assertFalse(homeUsesSessionSidebar(599.dp, filesOpen = false))
+        assertTrue(homeUsesSessionSidebar(700.dp, filesOpen = false))
+        assertFalse(homeUsesSessionSidebar(700.dp, filesOpen = true))
+        assertFalse(homeUsesSessionSidebar(840.dp, filesOpen = true))
+        assertFalse(homeUsesSessionSidebar(919.dp, filesOpen = true))
+        assertTrue(homeUsesSessionSidebar(920.dp, filesOpen = true))
+        assertTrue(homeUsesSessionSidebar(1200.dp, filesOpen = true))
+    }
 
     private val testServer = OpenCodeServer(url = "http://127.0.0.1:9", username = "opencode", password = "pw")
 

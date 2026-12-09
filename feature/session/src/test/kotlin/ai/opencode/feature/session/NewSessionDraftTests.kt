@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -982,7 +983,7 @@ class ProjectFilesViewTests {
 
     @Test
     @Config(sdk = [35], qualifiers = "en-rUS-w1000dp-h800dp-xxhdpi")
-    fun wideWindowsKeepTheDirectoryBesideThePreviewPane() {
+    fun foldingKeepsChatBesideProjectFilesInsteadOfAFilePreview() {
         val files = ProjectFilesFeature.State(SessionTestSupport.testServer, "/project", -1,
             listings = mapOf("/project" to OpenCodeProjectFiles("/project", listOf(OpenCodeProjectFile("/project/Main.java", false)))))
         val state = SessionFeature.State.session(SessionTestSupport.testServer, SessionTestSupport.testSession(directory = "/project")).copy(projectFiles = files)
@@ -992,27 +993,46 @@ class ProjectFilesViewTests {
         val view = ComposeView(controller.get())
         controller.get().setContentView(view)
         try {
-            view.setContent { OpenCodeAppTheme { ProjectFilesPage(store) } }
-            repeat(3) {
-                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-                org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
-                view.measure(View.MeasureSpec.makeMeasureSpec(3000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY))
-                view.layout(0, 0, 3000, 2400)
+            view.setContent {
+                OpenCodeAppTheme {
+                    SessionProjectFilesLayout(store) {
+                        androidx.compose.material3.Surface(androidx.compose.ui.Modifier.fillMaxSize()) {
+                            androidx.compose.material3.Text("Chat")
+                        }
+                    }
+                }
             }
-            val semantics = requireNotNull(findRoot(view)).semanticsOwner.unmergedRootSemanticsNode
             fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
-            val all = nodes(semantics)
-            val directory = all.first { it.config.getOrNull(SemanticsProperties.TestTag) == "project-files" }
-            assertEquals(840f, directory.boundsInRoot.width, 1f)
-            assertTrue(all.any { it.config.getOrNull(SemanticsProperties.TestTag) == "project-files-split" })
-            assertTrue(text(semantics).contains("Main.java"))
-            assertTrue(text(semantics).contains("File Viewer"))
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(bitmap))
-            java.io.File(System.getProperty("java.io.tmpdir"), "opencode-project-files-split.png").outputStream().use {
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            for ((width, fileWidth) in listOf(599 to 0f, 600 to 252f, 700 to 294f, 840 to 352.8f, 1000 to 360f, 599 to 0f)) {
+                repeat(4) {
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+                    view.measure(View.MeasureSpec.makeMeasureSpec(width * 3, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY))
+                    view.layout(0, 0, width * 3, 2400)
+                    findRoot(view)?.measureAndLayoutForTest()
+                }
+                val semantics = requireNotNull(findRoot(view)).semanticsOwner.unmergedRootSemanticsNode
+                val all = nodes(semantics)
+                val chat = all.first { it.config.getOrNull(SemanticsProperties.TestTag) == "session-chat-pane" }
+                val directory = all.firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "project-files" }
+                assertTrue(text(semantics).contains("Chat"))
+                assertFalse(text(semantics).contains("File Viewer"))
+                assertEquals(width >= 600, directory != null)
+                assertEquals(width >= 600, text(semantics).contains("Main.java"))
+                if (directory != null) {
+                    assertEquals(fileWidth * 3, directory.boundsInRoot.width, 1f)
+                    assertTrue("Files stay to the right of chat", directory.boundsInRoot.left >= chat.boundsInRoot.right)
+                    assertTrue(chat.boundsInRoot.width >= 1000f)
+                } else assertEquals(width * 3f, chat.boundsInRoot.width, 1f)
+                if (width == 700) {
+                    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                    view.draw(Canvas(bitmap))
+                    java.io.File(System.getProperty("java.io.tmpdir"), "opencode-chat-files-split.png").outputStream().use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    bitmap.recycle()
+                }
             }
-            bitmap.recycle()
         } finally {
             view.disposeComposition()
             scope.coroutineContext[Job]?.cancel()

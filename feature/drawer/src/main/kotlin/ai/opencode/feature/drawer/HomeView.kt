@@ -65,6 +65,8 @@ import ai.opencode.core.store.Reducer
 import ai.opencode.core.store.Store
 import ai.opencode.feature.media.BrowserFeature
 import ai.opencode.feature.session.ProjectFilesPage
+import ai.opencode.feature.session.SessionProjectFilesLayout
+import ai.opencode.feature.session.projectFilesUseSidePane
 import ai.opencode.feature.session.sessionProjectFilesStackPage
 import ai.opencode.feature.session.SessionBrowserPage
 import ai.opencode.feature.session.ServerConnectionNotice
@@ -147,7 +149,8 @@ fun HomeView(
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 // An iPad-wide window lists the sessions in a sidebar beside the session; anything
                 // narrower slides the phone's drawer under it.
-                val usesSidebar = maxWidth >= SidebarMetrics.minimumWindowWidth
+                val filesOpen by store.observe { it.topDetail?.projectFiles != null }
+                val usesSidebar = homeUsesSessionSidebar(maxWidth, filesOpen)
                 // Android: Material's modal drawer width (at most 360 dp, leaving 56 dp of the
                 // session beside it to tap shut).
                 val drawerWidth = if (usesSidebar) SidebarMetrics.width else min(maxWidth - 56.dp, 360.dp)
@@ -167,6 +170,9 @@ fun HomeView(
     // Report a Problem and its toast.
     TraceUploadsHost(store.rememberScope({ it.traces }, HomeFeature.Action::Traces))
 }
+
+internal fun homeUsesSessionSidebar(width: Dp, filesOpen: Boolean): Boolean =
+    width >= SidebarMetrics.minimumWindowWidth && (!filesOpen || projectFilesUseSidePane(width - SidebarMetrics.width))
 
 /** The container with the session, the drawer, and Catch Up. */
 @Composable
@@ -406,53 +412,61 @@ private fun HomeSessionStack(
     for (entry in entries) known[entry.page.id] = entry
     val subagentStores = remember(store) { HashMap<Int, StoreOf<SessionFeature.State, SessionFeature.Action>>() }
     fun subagent(navigationID: Int) = subagentStores.getOrPut(navigationID) { subagentStore(store, navigationID) }
-    SessionPageStack(
-        pages = entries.map { it.page },
-        onPop = { depth ->
-            // The reader went back one page: a web page closes; a subagent pops to the screen beneath it.
-            val current = stackEntries(store.state)
-            when (val entry = current.getOrNull(depth)) {
-                null -> store.send(HomeFeature.Action.SubagentsPopped(depth))
-                is StackEntry.Web -> {
-                    val close = SessionFeature.Action.Browser(BrowserFeature.Action.CloseTapped)
-                    store.send(if (entry.owner == null) HomeFeature.Action.detail(close) else HomeFeature.Action.SubagentStack(entry.owner, close))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val inlineFiles = projectFilesUseSidePane(maxWidth)
+        val visibleEntries = if (inlineFiles) entries.filterNot { it is StackEntry.Files } else entries
+        SessionPageStack(
+            pages = visibleEntries.map { it.page },
+            onPop = { depth ->
+                // The reader went back one page: a web page closes; a subagent pops to the screen beneath it.
+                val current = stackEntries(store.state).filterNot { inlineFiles && it is StackEntry.Files }
+                when (val entry = current.getOrNull(depth)) {
+                    null -> store.send(HomeFeature.Action.SubagentsPopped(depth))
+                    is StackEntry.Web -> {
+                        val close = SessionFeature.Action.Browser(BrowserFeature.Action.CloseTapped)
+                        store.send(if (entry.owner == null) HomeFeature.Action.detail(close) else HomeFeature.Action.SubagentStack(entry.owner, close))
+                    }
+                    is StackEntry.Files -> {
+                        val close = SessionFeature.Action.ProjectFiles(ai.opencode.core.store.PresentationAction.Dismiss)
+                        store.send(if (entry.owner == null) HomeFeature.Action.detail(close) else HomeFeature.Action.SubagentStack(entry.owner, close))
+                    }
+                    is StackEntry.Subagent -> store.send(HomeFeature.Action.SubagentsPopped(entry.index))
                 }
-                is StackEntry.Files -> {
-                    val close = SessionFeature.Action.ProjectFiles(ai.opencode.core.store.PresentationAction.Dismiss)
-                    store.send(if (entry.owner == null) HomeFeature.Action.detail(close) else HomeFeature.Action.SubagentStack(entry.owner, close))
+            },
+            modifier = Modifier.fillMaxSize(),
+            enabled = !catchingUp && !drawerOpen && !view.isSessionDrawerPresented && !sheetPresented,
+            root = {
+                SessionProjectFilesLayout(root) {
+                    SessionView(
+                        root,
+                        navigationIcon = { HomeDrawerButton(store, view, usesSidebar, containerWidth) },
+                        listContext = listContext,
+                        onCatchUpOpen = if (catchingUp) onCatchUpOpen else null,
+                        onConnectionAction = { action -> store.send(serverConnectionAction(action, store.state.server)) },
+                    )
                 }
-                is StackEntry.Subagent -> store.send(HomeFeature.Action.SubagentsPopped(entry.index))
+            },
+        ) { page ->
+            when (val entry = known[page.id]) {
+                is StackEntry.Subagent -> {
+                    val child = subagent(entry.navigationID)
+                    val project by child.observe { SessionListContext.project(it.session, store.state.projects) }
+                    SessionProjectFilesLayout(child) {
+                        SessionView(
+                            child,
+                            listContext = SessionListContext(project = project),
+                            onBack = {
+                                val index = store.state.subagentStack.indexOfFirst { it.navigationID == entry.navigationID }
+                                if (index >= 0) store.send(HomeFeature.Action.SubagentsPopped(index))
+                            },
+                            hostedCall = call,
+                        )
+                    }
+                }
+                is StackEntry.Web -> SessionBrowserPage(if (entry.owner == null) root else subagent(entry.owner), Modifier.fillMaxSize())
+                is StackEntry.Files -> ProjectFilesPage(if (entry.owner == null) root else subagent(entry.owner), Modifier.fillMaxSize())
+                null -> Unit
             }
-        },
-        modifier = Modifier.fillMaxSize(),
-        enabled = !catchingUp && !drawerOpen && !view.isSessionDrawerPresented && !sheetPresented,
-        root = {
-            SessionView(
-                root,
-                navigationIcon = { HomeDrawerButton(store, view, usesSidebar, containerWidth) },
-                listContext = listContext,
-                onCatchUpOpen = if (catchingUp) onCatchUpOpen else null,
-                onConnectionAction = { action -> store.send(serverConnectionAction(action, store.state.server)) },
-            )
-        },
-    ) { page ->
-        when (val entry = known[page.id]) {
-            is StackEntry.Subagent -> {
-                val child = subagent(entry.navigationID)
-                val project by child.observe { SessionListContext.project(it.session, store.state.projects) }
-                SessionView(
-                    child,
-                    listContext = SessionListContext(project = project),
-                    onBack = {
-                        val index = store.state.subagentStack.indexOfFirst { it.navigationID == entry.navigationID }
-                        if (index >= 0) store.send(HomeFeature.Action.SubagentsPopped(index))
-                    },
-                    hostedCall = call,
-                )
-            }
-            is StackEntry.Web -> SessionBrowserPage(if (entry.owner == null) root else subagent(entry.owner), Modifier.fillMaxSize())
-            is StackEntry.Files -> ProjectFilesPage(if (entry.owner == null) root else subagent(entry.owner), Modifier.fillMaxSize())
-            null -> Unit
         }
     }
     // Stores for subagents that left go once their pages have.
