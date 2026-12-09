@@ -19,6 +19,7 @@ fun MediaView(
 ) {
     val reducedMotion = rememberReduceMotion()
     val presenter = remember { MediaPresenter() }
+    DisposableEffect(presenter) { onDispose { presenter.presentation?.dismiss() } }
     presenter.reducesMotion = reducedMotion
     val presentation = presenter.presentation
 
@@ -28,7 +29,7 @@ fun MediaView(
         }
         if (presentation != null) {
             key(presentation) {
-                DisposableEffect(presentation) { onDispose { presentation.onDismiss?.invoke() } }
+                DisposableEffect(presentation) { onDispose { presentation.dismiss() } }
                 MediaViewerHost(
                     sourceID = presentation.sourceID,
                     isMedia = presentation.isMedia,

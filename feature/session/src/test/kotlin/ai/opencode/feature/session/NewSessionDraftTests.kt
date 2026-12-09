@@ -980,6 +980,47 @@ class ProjectFilesViewTests {
         }
     }
 
+    @Test
+    @Config(sdk = [35], qualifiers = "en-rUS-w1000dp-h800dp-xxhdpi")
+    fun wideWindowsKeepTheDirectoryBesideThePreviewPane() {
+        val files = ProjectFilesFeature.State(SessionTestSupport.testServer, "/project", -1,
+            listings = mapOf("/project" to OpenCodeProjectFiles("/project", listOf(OpenCodeProjectFile("/project/Main.java", false)))))
+        val state = SessionFeature.State.session(SessionTestSupport.testServer, SessionTestSupport.testSession(directory = "/project")).copy(projectFiles = files)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val store = Store(state, Reducer<SessionFeature.State, SessionFeature.Action> { current, _ -> Reduced(current) }, scope = scope)
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val view = ComposeView(controller.get())
+        controller.get().setContentView(view)
+        try {
+            view.setContent { OpenCodeAppTheme { ProjectFilesPage(store) } }
+            repeat(3) {
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+                view.measure(View.MeasureSpec.makeMeasureSpec(3000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY))
+                view.layout(0, 0, 3000, 2400)
+            }
+            val semantics = requireNotNull(findRoot(view)).semanticsOwner.unmergedRootSemanticsNode
+            fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
+            val all = nodes(semantics)
+            val directory = all.first { it.config.getOrNull(SemanticsProperties.TestTag) == "project-files" }
+            assertEquals(840f, directory.boundsInRoot.width, 1f)
+            assertTrue(all.any { it.config.getOrNull(SemanticsProperties.TestTag) == "project-files-split" })
+            assertTrue(text(semantics).contains("Main.java"))
+            assertTrue(text(semantics).contains("File Viewer"))
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            java.io.File(System.getProperty("java.io.tmpdir"), "opencode-project-files-split.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            bitmap.recycle()
+        } finally {
+            view.disposeComposition()
+            scope.coroutineContext[Job]?.cancel()
+            controller.pause().stop().destroy()
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+        }
+    }
+
     private fun findRoot(view: View): RootForTest? {
         if (view is RootForTest) return view
         if (view is ViewGroup) for (index in 0 until view.childCount) {

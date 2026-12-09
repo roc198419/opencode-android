@@ -156,6 +156,22 @@ class MediaReferenceTests {
         }
     }
 
+    @Test fun aPaneCanReplaceItsPreviewWhileNormalPresentationsStayModal() {
+        val presenter = MediaPresenter()
+        var dismissals = 0
+        assertTrue(presenter.present("first", false, true, onDismiss = { dismissals++ }) {})
+        val first = presenter.presentation
+        assertFalse(presenter.present("ignored", false, true) {})
+        assertTrue(first === presenter.presentation)
+        assertEquals(0, dismissals)
+        assertTrue(presenter.present("second", false, true, replace = true) {})
+        assertEquals("second", presenter.presentation!!.sourceID)
+        assertFalse(first === presenter.presentation)
+        assertEquals(1, dismissals)
+        first!!.dismiss()
+        assertEquals(1, dismissals)
+    }
+
     private val hashA = "a1".repeat(32)
     private val hashB = "b2".repeat(32)
 

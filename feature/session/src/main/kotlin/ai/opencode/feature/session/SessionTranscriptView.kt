@@ -642,6 +642,7 @@ object SessionTranscriptView {
         host: SessionComposerHost?,
         presenter: MediaPresenter?,
         theme: MermaidTheme = MermaidTheme.Light,
+        replace: Boolean = false,
     ) {
         host?.dismissComposerKeyboard()
         val addDrawing = drawingHandler(store)
@@ -655,7 +656,7 @@ object SessionTranscriptView {
             SessionVisualMedia.preview(destination, items, server, directory, theme) { checks.shown(server, directory, it) }
         }
         val preview = gallery(target) ?: TranscriptImagePreview(target, server)
-        presenter?.presentPreview(preview, addDrawing, gallery, drawingAccessories(store, context))
+        presenter?.presentPreview(preview, addDrawing, gallery, drawingAccessories(store, context), replace = replace)
     }
 
     /** The `SessionFeature` action a [TranscriptAction] stands for; null for the screen's own. */

@@ -24,8 +24,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clipToBounds
+import ai.opencode.feature.media.MediaView
+import ai.opencode.feature.media.MediaPresenter
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,6 +42,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +76,33 @@ fun sessionProjectFilesStackPage(state: SessionFeature.State): SessionStackPage?
 
 @Composable
 fun ProjectFilesPage(store: StoreOf<SessionFeature.State, SessionFeature.Action>, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        if (maxWidth >= 840.dp) {
+            var panePresenter by remember { mutableStateOf<MediaPresenter?>(null) }
+            Row(Modifier.fillMaxSize().testTag("project-files-split")) {
+                ProjectFilesBrowser(store, Modifier.width(280.dp), panePresenter, replacePreview = true)
+                VerticalDivider(Modifier.fillMaxHeight(), color = OpenCodeTheme.colors.border)
+                Box(Modifier.weight(1f).fillMaxSize().clipToBounds()) {
+                    MediaView {
+                        val presenter = LocalMediaPresenter.current
+                        SideEffect { panePresenter = presenter }
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
+                            OpenCodeContentUnavailable(SFSymbol.Doc, stringResource(ai.opencode.feature.media.R.string.media_file_viewer_screen_title))
+                        }
+                    }
+                }
+            }
+        } else ProjectFilesBrowser(store, Modifier.fillMaxSize(), LocalMediaPresenter.current)
+    }
+}
+
+@Composable
+private fun ProjectFilesBrowser(
+    store: StoreOf<SessionFeature.State, SessionFeature.Action>,
+    modifier: Modifier,
+    presenter: MediaPresenter?,
+    replacePreview: Boolean = false,
+) {
     val current by store.observe { it.projectFiles }
     var retained by remember { mutableStateOf(current) }
     SideEffect { if (current != null) retained = current }
@@ -77,7 +112,6 @@ fun ProjectFilesPage(store: StoreOf<SessionFeature.State, SessionFeature.Action>
     BackHandler(enabled = current != null && (state.query.isNotEmpty() || state.history.size > 1)) { back() }
     LaunchedEffect(state.pageID) { send(ProjectFilesFeature.Action.Appeared) }
     val context = LocalContext.current
-    val presenter = LocalMediaPresenter.current
     val theme = if (OpenCodeTheme.colors.isDark) MermaidTheme.Dark else MermaidTheme.Light
     val focus = LocalFocusManager.current
     val scrollStates = rememberSaveableStateHolder()
@@ -139,7 +173,7 @@ fun ProjectFilesPage(store: StoreOf<SessionFeature.State, SessionFeature.Action>
                                 if (current == null) return@clickable
                                 focus.clearFocus()
                                 if (file.isDirectory) send(ProjectFilesFeature.Action.DirectoryTapped(file.path))
-                                else SessionTranscriptView.openFile(AgentFileReference(file.path), store, context, null, presenter, theme)
+                                else SessionTranscriptView.openFile(AgentFileReference(file.path), store, context, null, presenter, theme, replace = replacePreview)
                             }.openCodeTapTarget().padding(horizontal = OpenCodeSpacing.s16, vertical = OpenCodeSpacing.s12),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(OpenCodeSpacing.s12),

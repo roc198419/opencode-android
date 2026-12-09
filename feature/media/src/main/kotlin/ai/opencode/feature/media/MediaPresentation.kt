@@ -503,9 +503,15 @@ class MediaPresenter internal constructor() {
         val reducesMotion: Boolean,
         val screenName: String,
         val flightAccessories: ((String) -> List<MediaFlightAccessory>)?,
-        val onDismiss: (() -> Unit)?,
+        private var onDismiss: (() -> Unit)?,
         val content: @Composable (MediaViewerState) -> Unit,
-    )
+    ) {
+        fun dismiss() {
+            val callback = onDismiss
+            onDismiss = null
+            callback?.invoke()
+        }
+    }
 
     internal var presentation: Presentation? by mutableStateOf(null)
     internal var reducesMotion = false
@@ -513,7 +519,7 @@ class MediaPresenter internal constructor() {
     val isPresenting: Boolean get() = presentation != null
 
     /**
-     * Presents [content] full screen; ignored while a viewer is up. [flightAccessories] are the
+     * Presents [content] in this host; [replace] swaps an existing presentation. [flightAccessories] are the
      * source's corner badges the flight carries; [onDismiss] runs once the viewer is gone and
      * its source shows again.
      */
@@ -524,10 +530,11 @@ class MediaPresenter internal constructor() {
         screenName: String? = null,
         flightAccessories: ((String) -> List<MediaFlightAccessory>)? = null,
         onDismiss: (() -> Unit)? = null,
+        replace: Boolean = false,
         content: @Composable (MediaViewerState) -> Unit,
     ): Boolean {
-        // One viewer at a time.
-        if (isPresenting) return false
+        if (isPresenting && !replace) return false
+        val previous = presentation
         presentation = Presentation(
             sourceID,
             isMedia,
@@ -537,6 +544,7 @@ class MediaPresenter internal constructor() {
             onDismiss,
             content,
         )
+        previous?.dismiss()
         return true
     }
 
@@ -546,14 +554,15 @@ class MediaPresenter internal constructor() {
         addDrawing: ImageDrawingAdd? = null,
         documentGallery: (AgentFileDestination) -> TranscriptImagePreview? = { null },
         flightAccessories: ((String) -> List<MediaFlightAccessory>)? = null,
+        replace: Boolean = false,
     ) {
-        if (isPresenting) return
+        if (isPresenting && !replace) return
         val file = preview.pages.firstOrNull { it.id == preview.id }?.file
         val store = Store(
             FullscreenViewerFeature.State(preview.withSelectedStandIn(), allowsDrawing = addDrawing != null),
             FullscreenViewerFeature(addDrawing),
         )
-        present(preview.id, file?.reference?.kind?.isMedia ?: true, reducesMotion, flightAccessories = flightAccessories, onDismiss = store::close) { viewer ->
+        present(preview.id, file?.reference?.kind?.isMedia ?: true, reducesMotion, flightAccessories = flightAccessories, onDismiss = store::close, replace = replace) { viewer ->
             CompositionLocalProvider(LocalDocumentVisualGallery provides documentGallery) { FullscreenViewer(store, viewer) }
         }
     }
